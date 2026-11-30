@@ -2,7 +2,7 @@ import { buildApp } from "./app";
 import { db } from "./db";
 
 async function main() {
-	const app = buildApp(db);
+	const app = await buildApp(db);
 
 	try {
 		const response1 = await app.inject({
