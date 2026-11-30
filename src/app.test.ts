@@ -1,4 +1,4 @@
-import { test, after } from "node:test";
+import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 
 import { buildApp } from "./app";
@@ -6,7 +6,11 @@ import { db } from "./db";
 import { Pool } from "pg";
 import { ItinerarySuggestionSchema } from "./ai/itinerary-suggestion.schema";
 
-const app = buildApp(db);
+let app: Awaited<ReturnType<typeof buildApp>>;
+
+before(async () => {
+	app = await buildApp(db);
+});
 
 // Runs after all tests in this file
 after(async () => {
@@ -32,7 +36,7 @@ test("GET /api/trips returns trips from the database", async () => {
 		},
 	} as unknown as Pool;
 
-	const app = buildApp(db);
+	const app = await buildApp(db);
 
 	try {
 		const response = await app.inject({
@@ -293,4 +297,13 @@ test("GET /api/trips/:id groups activities by day and position", async () => {
 
 		await db.query("DELETE FROM trips WHERE id = $1", [tripId]);
 	}
+});
+
+test("generates OpenAPI documentation", async () => {
+	await app.ready();
+
+	const spec = app.swagger();
+
+	assert.equal(spec.info.title, "TripSync API");
+	assert.ok(spec.paths?.["/api/trips"]);
 });

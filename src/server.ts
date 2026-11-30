@@ -1,6 +1,13 @@
 import { buildApp } from "./app";
 import { db } from "./db";
 
-const app = buildApp(db);
+async function start() {
+	const app = await buildApp(db);
 
-app.listen({ port: 3001 }).catch(console.error);
+	await app.listen({ port: 3001 });
+}
+
+start().catch((error) => {
+	console.error(error);
+	process.exitCode = 1;
+});

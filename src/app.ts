@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import swagger from "@fastify/swagger";
 import type { Pool } from "pg";
 import { JsonSchemaToTsProvider } from "@fastify/type-provider-json-schema-to-ts";
 import {
@@ -35,20 +36,61 @@ type TripDetail = Trip & {
 	days: ItineraryDay[];
 };
 
-export function buildApp(db: Pool) {
+const validationErrorResponseSchema = {
+	type: "object",
+	required: ["statusCode", "code", "error", "message"],
+	properties: {
+		statusCode: { type: "integer" },
+		code: { type: "string" },
+		error: { type: "string" },
+		message: { type: "string" },
+	},
+} as const;
+
+export async function buildApp(db: Pool) {
 	const app = Fastify().withTypeProvider<JsonSchemaToTsProvider>();
+
+	await app.register(swagger, {
+		openapi: {
+			info: {
+				title: "TripSync API",
+				description: "Backend API for managing trips and itineraries",
+				version: "1.0.0",
+			},
+		},
+	});
 
 	app.get("/api/health", async () => {
 		return { status: "ok" };
 	});
 
-	app.get("/api/trips", async () => {
-		const result = await db.query<Trip>(
-			"SELECT id, title FROM trips ORDER BY title",
-		);
+	app.get(
+		"/api/trips",
+		{
+			schema: {
+				response: {
+					200: {
+						type: "array",
+						items: {
+							type: "object",
+							required: ["id", "title"],
+							properties: {
+								id: { type: "string", format: "uuid" },
+								title: { type: "string" },
+							},
+						},
+					},
+				},
+			},
+		},
+		async () => {
+			const result = await db.query<Trip>(
+				"SELECT id, title FROM trips ORDER BY title",
+			);
 
-		return result.rows;
-	});
+			return result.rows;
+		},
+	);
 
 	app.get(
 		"/api/trips/:id",
@@ -66,7 +108,7 @@ export function buildApp(db: Pool) {
 						type: "object",
 						required: ["id", "title", "days"],
 						properties: {
-							id: { type: "string" },
+							id: { type: "string", format: "uuid" },
 							title: { type: "string" },
 							days: {
 								type: "array",
@@ -74,16 +116,16 @@ export function buildApp(db: Pool) {
 									type: "object",
 									required: ["dayNumber", "activities"],
 									properties: {
-										dayNumber: { type: "integer" },
+										dayNumber: { type: "integer", minimum: 1 },
 										activities: {
 											type: "array",
 											items: {
 												type: "object",
 												required: ["id", "title", "position"],
 												properties: {
-													id: { type: "string" },
+													id: { type: "string", format: "uuid" },
 													title: { type: "string" },
-													position: { type: "integer" },
+													position: { type: "integer", minimum: 0 },
 												},
 											},
 										},
@@ -92,6 +134,7 @@ export function buildApp(db: Pool) {
 							},
 						},
 					},
+					400: validationErrorResponseSchema,
 					404: {
 						type: "object",
 						required: ["message"],
@@ -185,6 +228,17 @@ export function buildApp(db: Pool) {
 						},
 					},
 				},
+				response: {
+					201: {
+						type: "object",
+						required: ["id", "title"],
+						properties: {
+							id: { type: "string", format: "uuid" },
+							title: { type: "string" },
+						},
+					},
+					400: validationErrorResponseSchema,
+				},
 			},
 		},
 		async (request, reply) => {
@@ -219,6 +273,24 @@ export function buildApp(db: Pool) {
 							minLength: 1,
 							maxLength: 120,
 							pattern: "\\S",
+						},
+					},
+				},
+				response: {
+					200: {
+						type: "object",
+						required: ["id", "title"],
+						properties: {
+							id: { type: "string", format: "uuid" },
+							title: { type: "string" },
+						},
+					},
+					400: validationErrorResponseSchema,
+					404: {
+						type: "object",
+						required: ["message"],
+						properties: {
+							message: { type: "string" },
 						},
 					},
 				},
@@ -259,6 +331,79 @@ export function buildApp(db: Pool) {
 					},
 					additionalProperties: false,
 				},
+
+				response: {
+					200: {
+						type: "object",
+						required: ["source", "suggestion"],
+						properties: {
+							source: {
+								type: "string",
+								enum: ["mock"],
+							},
+							suggestion: {
+								type: "object",
+								required: ["title", "days"],
+								additionalProperties: false,
+								properties: {
+									title: { type: "string", minLength: 1 },
+									days: {
+										type: "array",
+										minItems: 1,
+										items: {
+											type: "object",
+											required: ["dayNumber", "date", "activities"],
+											additionalProperties: false,
+											properties: {
+												dayNumber: {
+													type: "integer",
+													minimum: 1,
+												},
+												date: {
+													type: "string",
+													format: "date",
+													nullable: true,
+												},
+												activities: {
+													type: "array",
+													minItems: 1,
+													items: {
+														type: "object",
+														required: ["title", "position"],
+														additionalProperties: false,
+														properties: {
+															title: {
+																type: "string",
+																minLength: 1,
+															},
+															position: {
+																type: "integer",
+																minimum: 1,
+															},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+
+					400: validationErrorResponseSchema,
+
+					500: {
+						type: "object",
+						required: ["statusCode", "error", "message"],
+						properties: {
+							statusCode: { type: "integer", enum: [500] },
+							error: { type: "string" },
+							message: { type: "string" },
+							code: { type: "string" },
+						},
+					},
+				},
 			},
 		},
 		async (request, reply) => {
@@ -270,7 +415,12 @@ export function buildApp(db: Pool) {
 				return reply.code(200).send(result);
 			} catch (error) {
 				if (error instanceof UnsupportedDestinationError) {
-					return reply.code(400).send({ message: error.message });
+					return reply.code(400).send({
+						statusCode: 400,
+						code: "UNSUPPORTED_DESTINATION",
+						error: "Bad Request",
+						message: error.message,
+					});
 				}
 
 				throw error;

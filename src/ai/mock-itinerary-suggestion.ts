@@ -37,7 +37,7 @@ export function getMockItinerarySuggestion(destination: string) {
 	const validatedSuggestion = validateSuggestion(fixture);
 
 	return {
-		source: "mock",
+		source: "mock" as const,
 		suggestion: validatedSuggestion,
 	};
 }
