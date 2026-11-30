@@ -7,7 +7,7 @@ async function main() {
 	try {
 		const response1 = await app.inject({
 			method: "GET",
-			url: "/trips/not-a-uuid",
+			url: "/api/trips/not-a-uuid",
 		});
 
 		console.log("Status:", response1.statusCode);
@@ -15,7 +15,7 @@ async function main() {
 
 		const response2 = await app.inject({
 			method: "GET",
-			url: "/trips/550e8400-e29b-41d4-a716-446655440000",
+			url: "/api/trips/550e8400-e29b-41d4-a716-446655440000",
 		});
 
 		console.log("Status:", response2.statusCode);
@@ -34,7 +34,7 @@ async function main() {
 
 		const response3 = await app.inject({
 			method: "GET",
-			url: `/trips/${tripId}`,
+			url: `/api/trips/${tripId}`,
 		});
 
 		console.log("Status:", response3.statusCode);

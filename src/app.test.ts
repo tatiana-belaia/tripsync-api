@@ -14,7 +14,7 @@ after(async () => {
 	await db.end();
 });
 
-test("GET /trips returns trips from the database", async () => {
+test("GET /api/trips returns trips from the database", async () => {
 	const expectedTrips = [
 		{
 			id: "4dea395d-6748-4a53-926d-bb87564ac5e5",
@@ -37,7 +37,7 @@ test("GET /trips returns trips from the database", async () => {
 	try {
 		const response = await app.inject({
 			method: "GET",
-			url: "/trips",
+			url: "/api/trips",
 		});
 
 		assert.equal(response.statusCode, 200);
@@ -48,19 +48,19 @@ test("GET /trips returns trips from the database", async () => {
 	}
 });
 
-test("GET /trips/:id returns 400 for invalid UUID", async () => {
+test("GET /api/trips/:id returns 400 for invalid UUID", async () => {
 	const response = await app.inject({
 		method: "GET",
-		url: "/trips/not-a-uuid",
+		url: "/api/trips/not-a-uuid",
 	});
 
 	assert.equal(response.statusCode, 400);
 });
 
-test("GET /trips/:id returns 404 for missing trip", async () => {
+test("GET /api/trips/:id returns 404 for missing trip", async () => {
 	const response = await app.inject({
 		method: "GET",
-		url: "/trips/550e8400-e29b-41d4-a716-446655440000",
+		url: "/api/trips/550e8400-e29b-41d4-a716-446655440000",
 	});
 
 	assert.equal(response.statusCode, 404);
@@ -69,7 +69,7 @@ test("GET /trips/:id returns 404 for missing trip", async () => {
 	});
 });
 
-test("GET /trips/:id returns 200", async () => {
+test("GET /api/trips/:id returns 200", async () => {
 	const result = await db.query<{ id: string }>(
 		"INSERT INTO trips (title) VALUES ($1) RETURNING id",
 		["My test trip"],
@@ -84,7 +84,7 @@ test("GET /trips/:id returns 200", async () => {
 	try {
 		const response = await app.inject({
 			method: "GET",
-			url: `/trips/${tripId}`,
+			url: `/api/trips/${tripId}`,
 		});
 
 		assert.equal(response.statusCode, 200);
@@ -98,10 +98,10 @@ test("GET /trips/:id returns 200", async () => {
 	}
 });
 
-test("POST /trips returns 201 for valid data", async () => {
+test("POST /api/trips returns 201 for valid data", async () => {
 	const response = await app.inject({
 		method: "POST",
-		url: "/trips",
+		url: "/api/trips",
 		payload: {
 			title: "Italy 2027",
 		},
@@ -120,10 +120,10 @@ test("POST /trips returns 201 for valid data", async () => {
 	}
 });
 
-test("POST /trips returns 400 for empty title", async () => {
+test("POST /api/trips returns 400 for empty title", async () => {
 	const response = await app.inject({
 		method: "POST",
-		url: "/trips",
+		url: "/api/trips",
 		payload: {
 			title: "",
 		},
@@ -132,7 +132,7 @@ test("POST /trips returns 400 for empty title", async () => {
 	assert.equal(response.statusCode, 400);
 });
 
-test("PATCH /trips/:id returns 200 for valid update", async () => {
+test("PATCH /api/trips/:id returns 200 for valid update", async () => {
 	const result = await db.query<{ id: string }>(
 		"INSERT INTO trips (title) VALUES ($1) RETURNING id",
 		["Japan 2027"],
@@ -143,7 +143,7 @@ test("PATCH /trips/:id returns 200 for valid update", async () => {
 	try {
 		const response = await app.inject({
 			method: "PATCH",
-			url: `/trips/${tripId}`,
+			url: `/api/trips/${tripId}`,
 			payload: {
 				title: "Japan 2028",
 			},
@@ -159,10 +159,10 @@ test("PATCH /trips/:id returns 200 for valid update", async () => {
 	}
 });
 
-test("PATCH /trips/:id returns 404 for missing trip", async () => {
+test("PATCH /api/trips/:id returns 404 for missing trip", async () => {
 	const response = await app.inject({
 		method: "PATCH",
-		url: "/trips/550e8400-e29b-41d4-a716-446655440000",
+		url: "/api/trips/550e8400-e29b-41d4-a716-446655440000",
 		payload: {
 			title: "Japan 2028",
 		},
@@ -174,10 +174,10 @@ test("PATCH /trips/:id returns 404 for missing trip", async () => {
 	});
 });
 
-test("PATCH /trips/:id returns 400 for empty title", async () => {
+test("PATCH /api/trips/:id returns 400 for empty title", async () => {
 	const response = await app.inject({
 		method: "PATCH",
-		url: "/trips/550e8400-e29b-41d4-a716-446655440000",
+		url: "/api/trips/550e8400-e29b-41d4-a716-446655440000",
 		payload: {
 			title: "",
 		},
@@ -186,10 +186,10 @@ test("PATCH /trips/:id returns 400 for empty title", async () => {
 	assert.equal(response.statusCode, 400);
 });
 
-test("POST /ai/itinerary-suggestions returns 200 for valid data", async () => {
+test("POST /api/ai/itinerary-suggestions returns 200 for valid data", async () => {
 	const response = await app.inject({
 		method: "POST",
-		url: "/ai/itinerary-suggestions",
+		url: "/api/ai/itinerary-suggestions",
 		payload: {
 			destination: "Rome",
 		},
@@ -206,10 +206,10 @@ test("POST /ai/itinerary-suggestions returns 200 for valid data", async () => {
 	assert.equal(validation.success, true);
 });
 
-test("POST /ai/itinerary-suggestions returns 400 for unsupported destination", async () => {
+test("POST /api/ai/itinerary-suggestions returns 400 for unsupported destination", async () => {
 	const response = await app.inject({
 		method: "POST",
-		url: "/ai/itinerary-suggestions",
+		url: "/api/ai/itinerary-suggestions",
 		payload: {
 			destination: "Berlin",
 		},
@@ -221,10 +221,10 @@ test("POST /ai/itinerary-suggestions returns 400 for unsupported destination", a
 	assert.equal(responseBody.message, "Destination is not supported");
 });
 
-test("POST /ai/itinerary-suggestions returns 400 for empty destination", async () => {
+test("POST /api/ai/itinerary-suggestions returns 400 for empty destination", async () => {
 	const response = await app.inject({
 		method: "POST",
-		url: "/ai/itinerary-suggestions",
+		url: "/api/ai/itinerary-suggestions",
 		payload: {
 			destination: "",
 		},
@@ -236,7 +236,7 @@ test("POST /ai/itinerary-suggestions returns 400 for empty destination", async (
 	assert.equal(responseBody.error, "Bad Request");
 });
 
-test("GET /trips/:id groups activities by day and position", async () => {
+test("GET /api/trips/:id groups activities by day and position", async () => {
 	const result = await db.query<{ id: string }>(
 		"INSERT INTO trips (title) VALUES ($1) RETURNING id",
 		["Japan 2027"],
@@ -265,7 +265,7 @@ test("GET /trips/:id groups activities by day and position", async () => {
 
 		const response = await app.inject({
 			method: "GET",
-			url: `/trips/${tripId}`,
+			url: `/api/trips/${tripId}`,
 		});
 
 		const trip = response.json();

@@ -38,11 +38,11 @@ type TripDetail = Trip & {
 export function buildApp(db: Pool) {
 	const app = Fastify().withTypeProvider<JsonSchemaToTsProvider>();
 
-	app.get("/health", async () => {
+	app.get("/api/health", async () => {
 		return { status: "ok" };
 	});
 
-	app.get("/trips", async () => {
+	app.get("/api/trips", async () => {
 		const result = await db.query<Trip>(
 			"SELECT id, title FROM trips ORDER BY title",
 		);
@@ -51,7 +51,7 @@ export function buildApp(db: Pool) {
 	});
 
 	app.get(
-		"/trips/:id",
+		"/api/trips/:id",
 		{
 			schema: {
 				params: {
@@ -170,7 +170,7 @@ export function buildApp(db: Pool) {
 	);
 
 	app.post(
-		"/trips",
+		"/api/trips",
 		{
 			schema: {
 				body: {
@@ -200,7 +200,7 @@ export function buildApp(db: Pool) {
 	);
 
 	app.patch(
-		"/trips/:id",
+		"/api/trips/:id",
 		{
 			schema: {
 				params: {
@@ -244,7 +244,7 @@ export function buildApp(db: Pool) {
 	);
 
 	app.post(
-		"/ai/itinerary-suggestions",
+		"/api/ai/itinerary-suggestions",
 		{
 			schema: {
 				body: {
