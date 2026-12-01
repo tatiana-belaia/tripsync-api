@@ -521,6 +521,8 @@ export async function buildApp(db: Pool) {
 			const { id: tripId } = request.params;
 			const { title, dayNumber, position } = request.body;
 
+			const normalizedTitle = title.trim();
+
 			try {
 				const result = await db.query<CreatedActivityRow>(
 					`INSERT INTO itinerary_items (
@@ -528,7 +530,7 @@ export async function buildApp(db: Pool) {
      				)
      				VALUES ($1, $2, $3, $4)
      				RETURNING id, title, day_number, position`,
-					[tripId, title, dayNumber, position],
+					[tripId, normalizedTitle, dayNumber, position],
 				);
 
 				const activity = result.rows[0];
