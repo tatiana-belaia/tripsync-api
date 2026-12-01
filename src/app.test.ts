@@ -307,3 +307,111 @@ test("generates OpenAPI documentation", async () => {
 	assert.equal(spec.info.title, "TripSync API");
 	assert.ok(spec.paths?.["/api/trips"]);
 });
+
+test("POST /api/trips/:id/activities returns 201 for valid data", async () => {
+	const expectedActivity = {
+		id: "b9a9e2b1-e450-407b-be43-3a4c6577d1fb",
+		title: "Visit Senso-ji Temple",
+		day_number: 1,
+		position: 0,
+	};
+
+	const mockDb = {
+		query: async () => {
+			return { rows: [expectedActivity] };
+		},
+	} as unknown as Pool;
+
+	const testApp = await buildApp(mockDb);
+
+	try {
+		const response = await testApp.inject({
+			method: "POST",
+			url: "/api/trips/550e8400-e29b-41d4-a716-446655440000/activities",
+			payload: {
+				title: "Visit Senso-ji Temple",
+				dayNumber: 1,
+				position: 0,
+			},
+		});
+
+		const createdActivity = response.json();
+
+		assert.equal(response.statusCode, 201);
+		assert.equal(createdActivity.title, "Visit Senso-ji Temple");
+		assert.equal(typeof createdActivity.id, "string");
+		assert.equal(createdActivity.dayNumber, 1);
+		assert.equal(createdActivity.position, 0);
+	} finally {
+		await testApp.close();
+	}
+});
+
+test("POST /api/trips/:id/activities returns 404 for missing trip", async () => {
+	const mockDb = {
+		query: async () => {
+			throw { code: "23503" };
+		},
+	} as unknown as Pool;
+
+	const testApp = await buildApp(mockDb);
+
+	try {
+		const response = await testApp.inject({
+			method: "POST",
+			url: "/api/trips/550e8400-e29b-41d4-a716-446655440000/activities",
+			payload: {
+				title: "Visit Senso-ji Temple",
+				dayNumber: 1,
+				position: 0,
+			},
+		});
+		assert.equal(response.statusCode, 404);
+		assert.deepEqual(response.json(), { message: "Trip not found" });
+	} finally {
+		await testApp.close();
+	}
+});
+
+test("POST /api/trips/:id/activities returns 400 for invalid data", async () => {
+	let queryCalled = false;
+
+	const mockDb = {
+		query: async () => {
+			queryCalled = true;
+			return { rows: [] };
+		},
+	} as unknown as Pool;
+
+	const testApp = await buildApp(mockDb);
+
+	try {
+		const response = await testApp.inject({
+			method: "POST",
+			url: "/api/trips/550e8400-e29b-41d4-a716-446655440000/activities",
+			payload: {
+				title: "  ",
+				dayNumber: 1,
+				position: 0,
+			},
+		});
+		assert.equal(response.statusCode, 400);
+		assert.equal(queryCalled, false);
+	} finally {
+		await testApp.close();
+	}
+});
+
+test("OpenAPI documents POST /api/trips/:id/activities", async () => {
+	await app.ready();
+
+	const spec = app.swagger();
+
+	const endpoint = spec.paths?.["/api/trips/{id}/activities"];
+
+	assert.ok(endpoint);
+	assert.ok(endpoint.post);
+	assert.ok(endpoint.post.responses[201]);
+	assert.ok(endpoint.post.responses[400]);
+	assert.ok(endpoint.post.responses[404]);
+});

@@ -6,6 +6,7 @@ import {
 	getMockItinerarySuggestion,
 	UnsupportedDestinationError,
 } from "./ai/mock-itinerary-suggestion";
+import { maxLength, minLength } from "zod";
 
 type Trip = {
 	id: string;
@@ -45,6 +46,81 @@ const validationErrorResponseSchema = {
 		error: { type: "string" },
 		message: { type: "string" },
 	},
+} as const;
+
+const createActivityBodySchema = {
+	type: "object",
+	properties: {
+		title: {
+			type: "string",
+			minLength: 1,
+			maxLength: 120,
+			pattern: "\\S",
+		},
+		dayNumber: {
+			type: "integer",
+			minimum: 1,
+		},
+		position: {
+			type: "integer",
+			minimum: 0,
+		},
+	},
+	required: ["title", "dayNumber", "position"],
+	additionalProperties: false,
+} as const;
+
+const createActivityParamsSchema = {
+	type: "object",
+	properties: {
+		id: {
+			type: "string",
+			format: "uuid",
+		},
+	},
+	required: ["id"],
+	additionalProperties: false,
+} as const;
+
+type CreatedActivityRow = {
+	id: string;
+	title: string;
+	day_number: number;
+	position: number;
+};
+
+const createdActivityResponseSchema = {
+	type: "object",
+	properties: {
+		id: {
+			type: "string",
+			format: "uuid",
+		},
+		title: {
+			type: "string",
+		},
+		dayNumber: {
+			type: "integer",
+			minimum: 1,
+		},
+		position: {
+			type: "integer",
+			minimum: 0,
+		},
+	},
+	required: ["id", "title", "dayNumber", "position"],
+	additionalProperties: false,
+} as const;
+
+const activityNotFoundResponseSchema = {
+	type: "object",
+	properties: {
+		message: {
+			type: "string",
+		},
+	},
+	required: ["message"],
+	additionalProperties: false,
 } as const;
 
 export async function buildApp(db: Pool) {
@@ -420,6 +496,58 @@ export async function buildApp(db: Pool) {
 						code: "UNSUPPORTED_DESTINATION",
 						error: "Bad Request",
 						message: error.message,
+					});
+				}
+
+				throw error;
+			}
+		},
+	);
+
+	app.post(
+		"/api/trips/:id/activities",
+		{
+			schema: {
+				params: createActivityParamsSchema,
+				body: createActivityBodySchema,
+				response: {
+					201: createdActivityResponseSchema,
+					400: validationErrorResponseSchema,
+					404: activityNotFoundResponseSchema,
+				},
+			},
+		},
+		async (request, reply) => {
+			const { id: tripId } = request.params;
+			const { title, dayNumber, position } = request.body;
+
+			try {
+				const result = await db.query<CreatedActivityRow>(
+					`INSERT INTO itinerary_items (
+       					trip_id, title, day_number, position
+     				)
+     				VALUES ($1, $2, $3, $4)
+     				RETURNING id, title, day_number, position`,
+					[tripId, title, dayNumber, position],
+				);
+
+				const activity = result.rows[0];
+
+				return reply.code(201).send({
+					id: activity.id,
+					title: activity.title,
+					dayNumber: activity.day_number,
+					position: activity.position,
+				});
+			} catch (error) {
+				if (
+					error !== null &&
+					typeof error === "object" &&
+					"code" in error &&
+					error.code === "23503"
+				) {
+					return reply.code(404).send({
+						message: "Trip not found",
 					});
 				}
 
