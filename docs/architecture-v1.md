@@ -358,3 +358,137 @@ Fastify should validate inputs and outputs, enforce
 request timeouts, and handle upstream failures.
 
 Keep AI generation separate from database persistence.
+
+## Activity Creation and Concurrent Ordering — December 2, 2026
+
+### Create Activity API (Proposed)
+
+POST /api/trips/:id/activities
+
+Request body:
+
+```json
+{
+	"title": "Visit Tokyo Tower",
+	"dayNumber": 2
+}
+```
+
+The backend assigns the activity's position automatically.
+
+Successful response: 201 Created
+
+```json
+{
+	"id": "550e8400-e29b-41d4-a716-446655440000",
+	"title": "Visit Tokyo Tower",
+	"dayNumber": 2,
+	"position": 3
+}
+```
+
+Possible errors:
+
+- 400: Invalid trip UUID or request body.
+- 404: Trip does not exist.
+- 403: User cannot modify the trip (planned authorization).
+- 500: Unexpected database or server failure.
+
+### Request and Data Flow
+
+```mermaid
+flowchart TD
+    A["Next.js: Add activity"] --> B["Fastify: POST activity"]
+    B --> C{"Validate request"}
+    C -->|Invalid| D["400 Bad Request"]
+    C -->|Valid| E["PostgreSQL: Begin transaction"]
+    E --> F{"Lock trip row"}
+    F -->|Trip missing| G["Rollback + 404"]
+    F -->|Trip exists| H["Calculate MAX(position) + 1"]
+    H --> I["INSERT new activity"]
+    I -->|Error| J["Rollback + 500"]
+    I -->|Success| K["COMMIT"]
+    K --> L["201 Created + activity JSON"]
+    L --> M["Invalidate TanStack Query"]
+    M --> N["GET /trips/:id"]
+    N --> O["Render updated itinerary"]
+```
+
+The database operation must be atomic. If an
+unexpected database failure occurs, roll back
+the transaction without saving partial changes.
+
+### Ordering Decision
+
+**Chosen approach: MAX(position) + 1 with
+transaction and locking.**
+
+New activities are appended to the end of the
+selected day. Position numbering starts at 0.
+
+**Benefits:**
+
+- Backend controls position assignment.
+- Prevents duplicate positions when locking
+  is applied consistently.
+- Simple frontend behavior.
+
+**Costs:**
+
+- Database transactions and locking add complexity.
+- Concurrent requests for the same trip may wait.
+- Parent-trip locking serializes activity creation
+  even when requests target different days.
+
+### Alternatives Considered
+
+**1. MAX(position) + 1 without locking**
+
+Advantage: Simple implementation.
+
+Disadvantage: Concurrent requests can calculate
+the same position.
+
+**2. Explicit position supplied by frontend**
+
+Advantage: Supports inserting activities at an
+arbitrary position.
+
+Disadvantage: Existing activities may need to
+be shifted, increasing database writes.
+
+### Race Condition and Mitigation
+
+**Failure scenario:**
+
+Two requests simultaneously calculate the
+next available position as 3.
+
+Both attempt to insert an activity at position 3.
+
+**Mitigation:**
+
+- Use a transaction with a lock on the parent trip.
+- Calculate the next position only after acquiring
+  the lock.
+- Use the same transaction for the INSERT.
+- Add a unique constraint on
+  (trip_id, day_number, position).
+- Handle unexpected insert failures with rollback.
+
+All activity-creation paths must follow the same
+locking convention. The unique constraint provides
+an additional data-integrity safeguard.
+
+### Read-After-Write
+
+After the successful 201 response, the frontend
+invalidates the relevant TanStack Query cache.
+
+The active trip query can then refetch the itinerary
+from GET /trips/:id, including the newly added
+activity.
+
+The mutation result can also be used for an
+immediate UI update, but the persisted database
+state remains the source of truth.
