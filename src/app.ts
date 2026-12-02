@@ -61,12 +61,8 @@ const createActivityBodySchema = {
 			type: "integer",
 			minimum: 1,
 		},
-		position: {
-			type: "integer",
-			minimum: 0,
-		},
 	},
-	required: ["title", "dayNumber", "position"],
+	required: ["title", "dayNumber"],
 	additionalProperties: false,
 } as const;
 
@@ -519,21 +515,47 @@ export async function buildApp(db: Pool) {
 		},
 		async (request, reply) => {
 			const { id: tripId } = request.params;
-			const { title, dayNumber, position } = request.body;
+			const { title, dayNumber } = request.body;
 
 			const normalizedTitle = title.trim();
 
+			const client = await db.connect();
+
 			try {
-				const result = await db.query<CreatedActivityRow>(
+				await client.query("BEGIN");
+
+				const tripResult = await client.query(
+					"SELECT id FROM trips WHERE id = $1 FOR UPDATE",
+					[tripId],
+				);
+
+				if (tripResult.rows.length === 0) {
+					await client.query("ROLLBACK");
+
+					return reply.code(404).send({
+						message: "Trip not found",
+					});
+				}
+
+				const result = await client.query<CreatedActivityRow>(
 					`INSERT INTO itinerary_items (
        					trip_id, title, day_number, position
      				)
-     				VALUES ($1, $2, $3, $4)
+     				SELECT 
+						$1, 
+						$2, 
+						$3, 
+						COALESCE(MAX(position), -1) + 1
+					FROM itinerary_items
+					WHERE trip_id = $1
+						AND day_number = $3
      				RETURNING id, title, day_number, position`,
-					[tripId, normalizedTitle, dayNumber, position],
+					[tripId, normalizedTitle, dayNumber],
 				);
 
 				const activity = result.rows[0];
+
+				await client.query("COMMIT");
 
 				return reply.code(201).send({
 					id: activity.id,
@@ -542,6 +564,8 @@ export async function buildApp(db: Pool) {
 					position: activity.position,
 				});
 			} catch (error) {
+				await client.query("ROLLBACK");
+
 				if (
 					error !== null &&
 					typeof error === "object" &&
@@ -554,6 +578,8 @@ export async function buildApp(db: Pool) {
 				}
 
 				throw error;
+			} finally {
+				client.release();
 			}
 		},
 	);

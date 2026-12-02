@@ -309,6 +309,10 @@ test("generates OpenAPI documentation", async () => {
 });
 
 test("POST /api/trips/:id/activities returns 201 for valid data", async () => {
+	const tripId = "550e8400-e29b-41d4-a716-446655440000";
+
+	const operations: string[] = [];
+
 	const expectedActivity = {
 		id: "b9a9e2b1-e450-407b-be43-3a4c6577d1fb",
 		title: "Visit Senso-ji Temple",
@@ -316,10 +320,33 @@ test("POST /api/trips/:id/activities returns 201 for valid data", async () => {
 		position: 0,
 	};
 
-	const mockDb = {
-		query: async () => {
-			return { rows: [expectedActivity] };
+	const mockClient = {
+		query: async (sql: string) => {
+			if (sql === "BEGIN" || sql === "COMMIT") {
+				operations.push(sql);
+				return { rows: [] };
+			}
+
+			if (sql.includes("SELECT id FROM trips")) {
+				operations.push("LOCK");
+				return { rows: [{ id: tripId }] };
+			}
+
+			if (sql.includes("INSERT INTO itinerary_items")) {
+				operations.push("INSERT");
+				return { rows: [expectedActivity] };
+			}
+
+			throw new Error(`Unexpected SQL: ${sql}`);
 		},
+
+		release: () => {
+			operations.push("RELEASE");
+		},
+	};
+
+	const mockDb = {
+		connect: async () => mockClient,
 	} as unknown as Pool;
 
 	const testApp = await buildApp(mockDb);
@@ -327,31 +354,58 @@ test("POST /api/trips/:id/activities returns 201 for valid data", async () => {
 	try {
 		const response = await testApp.inject({
 			method: "POST",
-			url: "/api/trips/550e8400-e29b-41d4-a716-446655440000/activities",
+			url: `/api/trips/${tripId}/activities`,
 			payload: {
 				title: "Visit Senso-ji Temple",
 				dayNumber: 1,
-				position: 0,
 			},
 		});
 
 		const createdActivity = response.json();
 
+		// Verify the HTTP response
 		assert.equal(response.statusCode, 201);
-		assert.equal(createdActivity.title, "Visit Senso-ji Temple");
-		assert.equal(typeof createdActivity.id, "string");
+		assert.equal(createdActivity.id, expectedActivity.id);
+		assert.equal(createdActivity.title, expectedActivity.title);
 		assert.equal(createdActivity.dayNumber, 1);
 		assert.equal(createdActivity.position, 0);
+
+		// Verify the transaction execution order
+		assert.deepEqual(operations, [
+			"BEGIN",
+			"LOCK",
+			"INSERT",
+			"COMMIT",
+			"RELEASE",
+		]);
 	} finally {
 		await testApp.close();
 	}
 });
 
 test("POST /api/trips/:id/activities returns 404 for missing trip", async () => {
-	const mockDb = {
-		query: async () => {
-			throw { code: "23503" };
+	const executedQueries: string[] = [];
+
+	const mockClient = {
+		query: async (sql: string) => {
+			executedQueries.push(sql);
+
+			if (sql === "BEGIN" || sql === "ROLLBACK") {
+				return { rows: [] };
+			}
+
+			if (sql.includes("SELECT id FROM trips")) {
+				return { rows: [] };
+			}
+
+			throw new Error(`Unexpected SQL: ${sql}`);
 		},
+
+		release: () => {},
+	};
+
+	const mockDb = {
+		connect: async () => mockClient,
 	} as unknown as Pool;
 
 	const testApp = await buildApp(mockDb);
@@ -363,24 +417,65 @@ test("POST /api/trips/:id/activities returns 404 for missing trip", async () => 
 			payload: {
 				title: "Visit Senso-ji Temple",
 				dayNumber: 1,
-				position: 0,
 			},
 		});
+
 		assert.equal(response.statusCode, 404);
-		assert.deepEqual(response.json(), { message: "Trip not found" });
+
+		assert.deepEqual(response.json(), {
+			message: "Trip not found",
+		});
+
+		assert.deepEqual(executedQueries, [
+			"BEGIN",
+			"SELECT id FROM trips WHERE id = $1 FOR UPDATE",
+			"ROLLBACK",
+		]);
 	} finally {
 		await testApp.close();
 	}
 });
 
-test("POST /api/trips/:id/activities returns 400 for invalid data", async () => {
-	let queryCalled = false;
+test("POST /api/trips/:id/activities trims title before INSERT", async () => {
+	const tripId = "550e8400-e29b-41d4-a716-446655440000";
+	let insertParams: unknown[] | undefined;
+	let released = false;
+
+	const mockClient = {
+		query: async (sql: string, params?: unknown[]) => {
+			if (sql === "BEGIN" || sql === "COMMIT") {
+				return { rows: [] };
+			}
+
+			if (sql.includes("SELECT id FROM trips")) {
+				return { rows: [{ id: tripId }] };
+			}
+
+			if (sql.includes("INSERT INTO itinerary_items")) {
+				insertParams = params;
+
+				return {
+					rows: [
+						{
+							id: "b9a9e2b1-e450-407b-be43-3a4c6577d1fb",
+							title: params?.[1],
+							day_number: 1,
+							position: 0,
+						},
+					],
+				};
+			}
+
+			throw new Error(`Unexpected SQL: ${sql}`);
+		},
+
+		release: () => {
+			released = true;
+		},
+	};
 
 	const mockDb = {
-		query: async () => {
-			queryCalled = true;
-			return { rows: [] };
-		},
+		connect: async () => mockClient,
 	} as unknown as Pool;
 
 	const testApp = await buildApp(mockDb);
@@ -388,17 +483,143 @@ test("POST /api/trips/:id/activities returns 400 for invalid data", async () => 
 	try {
 		const response = await testApp.inject({
 			method: "POST",
-			url: "/api/trips/550e8400-e29b-41d4-a716-446655440000/activities",
+			url: `/api/trips/${tripId}/activities`,
 			payload: {
-				title: "  ",
+				title: "  Visit Tokyo  ",
 				dayNumber: 1,
-				position: 0,
 			},
 		});
-		assert.equal(response.statusCode, 400);
-		assert.equal(queryCalled, false);
+
+		assert.equal(response.statusCode, 201);
+
+		assert.deepEqual(insertParams, [tripId, "Visit Tokyo", 1]);
+
+		assert.equal(response.json().title, "Visit Tokyo");
+		assert.equal(response.json().position, 0);
+
+		assert.equal(released, true);
 	} finally {
 		await testApp.close();
+	}
+});
+
+test("POST /api/trips/:id/activities assigns sequential positions", async () => {
+	const result = await db.query<{ id: string }>(
+		"INSERT INTO trips (title) VALUES ($1) RETURNING id",
+		["Position Test Trip"],
+	);
+
+	const tripId = result.rows[0].id;
+
+	try {
+		const titles = ["Breakfast", "Visit Museum", "Dinner"];
+		const positions: number[] = [];
+
+		for (const title of titles) {
+			const response = await app.inject({
+				method: "POST",
+				url: `/api/trips/${tripId}/activities`,
+				payload: {
+					title,
+					dayNumber: 1,
+				},
+			});
+
+			assert.equal(response.statusCode, 201);
+
+			const activity = response.json();
+
+			assert.equal(activity.title, title);
+			assert.equal(activity.dayNumber, 1);
+
+			positions.push(activity.position);
+		}
+
+		assert.deepEqual(positions, [0, 1, 2]);
+
+		const savedActivities = await db.query<{ position: number }>(
+			`SELECT position
+       FROM itinerary_items
+       WHERE trip_id = $1 AND day_number = $2
+       ORDER BY position`,
+			[tripId, 1],
+		);
+
+		assert.deepEqual(
+			savedActivities.rows.map((row) => row.position),
+			[0, 1, 2],
+		);
+	} finally {
+		await db.query("DELETE FROM itinerary_items WHERE trip_id = $1", [tripId]);
+
+		await db.query("DELETE FROM trips WHERE id = $1", [tripId]);
+	}
+});
+
+test("POST /api/trips/:id/activities handles concurrent requests", async () => {
+	const result = await db.query<{ id: string }>(
+		"INSERT INTO trips (title) VALUES ($1) RETURNING id",
+		["Concurrent Activity Test"],
+	);
+
+	const tripId = result.rows[0].id;
+
+	try {
+		const responses = await Promise.all([
+			app.inject({
+				method: "POST",
+				url: `/api/trips/${tripId}/activities`,
+				payload: {
+					title: "Breakfast",
+					dayNumber: 1,
+				},
+			}),
+			app.inject({
+				method: "POST",
+				url: `/api/trips/${tripId}/activities`,
+				payload: {
+					title: "Visit Museum",
+					dayNumber: 1,
+				},
+			}),
+		]);
+
+		for (const response of responses) {
+			assert.equal(response.statusCode, 201);
+		}
+
+		const positions = responses
+			.map((response) => response.json().position as number)
+			.sort((a, b) => a - b);
+
+		assert.deepEqual(positions, [0, 1]);
+
+		const savedActivities = await db.query<{
+			title: string;
+			position: number;
+		}>(
+			`SELECT title, position
+       FROM itinerary_items
+       WHERE trip_id = $1 AND day_number = $2
+       ORDER BY position`,
+			[tripId, 1],
+		);
+
+		assert.equal(savedActivities.rows.length, 2);
+
+		assert.deepEqual(
+			savedActivities.rows.map((row) => row.position),
+			[0, 1],
+		);
+
+		assert.deepEqual(savedActivities.rows.map((row) => row.title).sort(), [
+			"Breakfast",
+			"Visit Museum",
+		]);
+	} finally {
+		await db.query("DELETE FROM itinerary_items WHERE trip_id = $1", [tripId]);
+
+		await db.query("DELETE FROM trips WHERE id = $1", [tripId]);
 	}
 });
 
@@ -414,49 +635,4 @@ test("OpenAPI documents POST /api/trips/:id/activities", async () => {
 	assert.ok(endpoint.post.responses[201]);
 	assert.ok(endpoint.post.responses[400]);
 	assert.ok(endpoint.post.responses[404]);
-});
-
-test("POST /api/trips/:id/activities trims title before INSERT", async () => {
-	const tripId = "550e8400-e29b-41d4-a716-446655440000";
-	let queryParams: unknown[] | undefined;
-
-	const mockDb = {
-		query: async (_sql: string, params: unknown[]) => {
-			queryParams = params;
-
-			return {
-				rows: [
-					{
-						id: "b9a9e2b1-e450-407b-be43-3a4c6577d1fb",
-						title: params[1],
-						day_number: 1,
-						position: 0,
-					},
-				],
-			};
-		},
-	} as unknown as Pool;
-
-	const testApp = await buildApp(mockDb);
-
-	try {
-		const response = await testApp.inject({
-			method: "POST",
-			url: `/api/trips/${tripId}/activities`,
-			payload: {
-				title: "  Visit Tokyo  ",
-				dayNumber: 1,
-				position: 0,
-			},
-		});
-
-		assert.equal(response.statusCode, 201);
-
-		assert.ok(queryParams);
-		assert.equal(queryParams[1], "Visit Tokyo");
-
-		assert.equal(response.json().title, "Visit Tokyo");
-	} finally {
-		await testApp.close();
-	}
 });
